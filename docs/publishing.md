@@ -93,9 +93,10 @@ workflow 里还加了几道保险：
 以后发新版本就是三步：
 
 ```bash
-# 1. 改版本号（两处，测试会断言一致）
+# 1. 改版本号（三处！）
 #    src/gotify_client/__init__.py  → __version__ = "0.2.0"
 #    pyproject.toml                 → version = "0.2.0"
+#    uv.lock                        → 跑 `uv lock` 自动更新（漏了会 --locked 失败）
 
 # 2. 本地验证
 uv sync --all-extras && uv run pytest -q && uv run ruff check src tests
@@ -137,6 +138,7 @@ gh run watch
 | `400 File already exists` | 这个版本号已经传过 | PyPI 不允许覆盖，只能升版本号重发 |
 | `id-token` 权限报错 | job 上缺 `permissions: id-token: write` | 加上，注意要在 job 级别不是 workflow 级别 |
 | tag 校验失败 | tag 和版本号不一致 | 按报错里打印的三个值改一致后重新打 tag |
+| `uv sync --locked` 报 lockfile 需要更新 | 改了版本号但没跑 `uv lock` | 跑一次 `uv lock` 并一起提交 |
 
 > **传错了怎么办**：PyPI 不允许删除已发布的文件，但可以在
 > https://pypi.org/manage/project/gotify-client/releases/ 里 **Yank** 掉某个版本。
