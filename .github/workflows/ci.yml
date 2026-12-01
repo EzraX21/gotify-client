@@ -28,19 +28,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install uv
+      - name: Install uv and Python
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-
-      - name: Set up Python
-        run: uv python install ${{ matrix.python }}
+          python-version: ${{ matrix.python }}
 
       - name: Sync dependencies
-        run: uv sync --locked --all-extras --python ${{ matrix.python }}
+        run: uv sync --locked --all-extras
 
       - name: Run tests
         run: uv run --no-sync pytest -q
+
+      - name: Report interpreter used
+        run: uv run --no-sync python -VV
 
   lint:
     name: lint

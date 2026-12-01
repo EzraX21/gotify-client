@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 
 import pytest
 from typer.testing import CliRunner
@@ -146,6 +147,10 @@ class TestConfigCommand:
         assert cfg["app_token"] == "SECRET"
         assert cfg["default_title"] == "我的通知"
 
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="Windows 没有 POSIX 权限位，os.chmod 只影响只读标志",
+    )
     def test_config_file_is_0600(self, isolated_home):
         runner.invoke(
             app,
@@ -153,6 +158,14 @@ class TestConfigCommand:
         )
         mode = stat.S_IMODE(os.stat(isolated_home).st_mode)
         assert mode == 0o600, f"配置权限是 {oct(mode)}，应该是 0o600"
+
+    def test_config_file_is_not_world_writable(self, isolated_home):
+        # 跨平台的弱断言：至少不能是所有人可写
+        runner.invoke(
+            app,
+            ["config", "--server", "http://x", "--token", "T", "--title", "t"],
+        )
+        assert os.access(isolated_home, os.W_OK)
 
     def test_config_preserves_extra_fields(self, isolated_home):
         isolated_home.write_text(
