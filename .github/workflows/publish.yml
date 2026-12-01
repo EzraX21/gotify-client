@@ -1,0 +1,79 @@
+name: Publish to PyPI
+
+# 只在推送 v* 标签时触发，且必须走 GitHub 的 OIDC 身份，不使用任何长期 token
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 打 tag 提交的完整历史，便于校验版本号
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Verify tag matches package version
+        # 防止打了 v0.2.0 的 tag 但 pyproject 还是 0.1.0
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION=$(grep -m1 '^version = "' pyproject.toml | sed -E 's/version = "(.*)"/\1/')
+          INIT=$(grep -m1 '__version__ = ' src/gotify_client/__init__.py | sed -E 's/.*"(.*)".*/\1/')
+          echo "tag=$TAG pyproject=$VERSION __init__=$INIT"
+          if [ "$TAG" != "$VERSION" ] || [ "$TAG" != "$INIT" ]; then
+            echo "::error::tag ($TAG) 与版本号 (pyproject=$VERSION, __init__=$INIT) 不一致"
+            exit 1
+          fi
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Validate metadata
+        run: uvx twine check dist/*
+
+      - name: Smoke-test the built wheel
+        run: |
+          uv venv /tmp/verify
+          uv pip install --python /tmp/verify dist/*.whl
+          /tmp/verify/bin/gotify-client --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    # 只有官方仓库的 tag 才发布，fork 上打 tag 不会推到 PyPI
+    if: github.repository == 'EzraX21/gotify-client'
+    environment:
+      name: pypi
+      url: https://pypi.org/project/gotify-client/
+    # 关键：id-token: write 让 action 能向 PyPI 换取短期 OIDC 凭证
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # 产物签名（可选，但强烈建议）
+          attestations: true

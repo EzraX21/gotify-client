@@ -17,6 +17,10 @@ gotify-client/
 ├── CHANGELOG.md             # 版本变更记录
 ├── LICENSE                  # MIT
 ├── .pre-commit-config.yaml  # 提交前自动 lint/格式化
+├── docs/publishing.md       # 用 Trusted Publishing 发版的说明
+├── .github/workflows/
+│   ├── ci.yml               # 测试 + lint + 构建
+│   └── publish.yml          # 打 v* tag 时自动发布到 PyPI
 ├── .github/workflows/ci.yml # GitHub Actions：多版本测试 + ruff + 构建
 ├── tests/                   # pytest 测试（91 个用例，覆盖率 ~91%）
 └── src/
@@ -74,6 +78,11 @@ uv run pre-commit install
 ```
 
 > 安装后也可以 `python -m gotify_client` 代替 `gotify-client`，适合在受限环境里调用。
+
+### 4. 发版
+
+打 `v*` tag 会触发 `.github/workflows/publish.yml`，通过 PyPI 的 Trusted Publishing
+自动构建并发布，无需任何长期 token。详细步骤见 [docs/publishing.md](docs/publishing.md)。
 
 ---
 
