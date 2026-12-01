@@ -46,6 +46,7 @@
 - `.pre-commit-config.yaml`：提交前自动跑 ruff。
 - `LICENSE`（MIT）、`pyproject.toml` 的 `license`/`classifiers`/`keywords`/`[project.urls]`。
 - 版本号一致性测试，防止 `pyproject.toml` 与 `__init__.py` 的版本漂移。
+- 已发布到 PyPI：https://pypi.org/project/gotify-client/
 
 ### 已知限制
 

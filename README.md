@@ -1,5 +1,10 @@
 # 🚀 gotify-client
 
+[![PyPI](https://img.shields.io/pypi/v/gotify-client.svg)](https://pypi.org/project/gotify-client/)
+[![Python](https://img.shields.io/pypi/pyversions/gotify-client.svg)](https://pypi.org/project/gotify-client/)
+[![CI](https://github.com/EzraX21/gotify-client/actions/workflows/ci.yml/badge.svg)](https://github.com/EzraX21/gotify-client/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/EzraX21/gotify-client.svg)](https://github.com/EzraX21/gotify-client/blob/main/LICENSE)
+
 轻量级 **Gotify** 消息推送 Python 客户端与多子命令 CLI 工具。支持全局快捷推送、多实例面向对象调用、交互式本地配置、环境变量读取、Markdown 格式渲染、点击跳转链接、管道输入（`stdin`）、静默模式以及双终端输出风格（`rich` 精美卡片 / `plain` 原生彩色）。
 
 ## 📁 项目结构
@@ -26,7 +31,19 @@ gotify-client/
 
 ## 📦 安装方式
 
-### 1. 使用 `uv` 安装（推荐）
+### 0. 从 PyPI 安装（最简单）
+
+```bash
+# 用 uv（推荐）
+uv tool install gotify-client
+
+# 或用 pip
+pip install gotify-client
+```
+
+包地址：https://pypi.org/project/gotify-client/
+
+### 1. 使用 `uv` 从源码安装（推荐用于开发）
 ```bash
 # 同步虚拟环境（自动安装 requests、rich、typer）
 uv sync
