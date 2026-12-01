@@ -292,3 +292,132 @@ class TestNonUtf8Terminal:
         result = runner.invoke(app, ["send", "hi"])
         assert "UnicodeEncodeError" not in result.output
         assert "Traceback" not in result.output
+
+
+class TestHelperFunctions:
+    """直接测 cli.py 内部的纯函数，补上通过 CLI 不易触达的分支。"""
+
+    @pytest.mark.parametrize(
+        ("message", "priority", "expected"),
+        [
+            ("something failed", 5, "🚨"),
+            ("磁盘告警", 5, "🚨"),
+            ("high priority", 9, "🚨"),
+            ("部署完成", 5, "🎉"),
+            ("backup done", 5, "🎉"),
+            ("cpu 使用率", 5, "📊"),
+            ("内存不足", 5, "📊"),
+            ("普通消息", 5, "💬"),
+        ],
+    )
+    def test_message_icon(self, message, priority, expected):
+        from gotify_client.cli import _get_message_icon
+
+        assert _get_message_icon(message, priority) == expected
+
+    @pytest.mark.parametrize(
+        ("priority", "needle"),
+        [(9, "紧急"), (5, "普通"), (2, "低"), (0, "静默")],
+    )
+    def test_format_priority_rich(self, priority, needle):
+        from gotify_client.cli import _format_priority
+
+        assert needle in _format_priority(priority, True)
+
+    @pytest.mark.parametrize(
+        ("priority", "needle"),
+        [(9, "紧急"), (5, "普通"), (2, "低"), (0, "静默")],
+    )
+    def test_format_priority_plain(self, priority, needle):
+        from gotify_client.cli import _format_priority
+
+        result = _format_priority(priority, False)
+        assert needle in result
+        assert "\033[" in result  # 带 ANSI 颜色
+
+    def test_read_stdin_falls_back_when_undecodable(self, monkeypatch):
+        """构造既不是 UTF-8 也不是 locale 编码的字节，应走 errors='replace' 分支。"""
+        import io
+
+        from gotify_client.cli import _read_stdin
+
+        class FakeStdin:
+            buffer = io.BytesIO(b"\xff\xfe\xff")
+            encoding = "ascii"
+
+        monkeypatch.setattr("sys.stdin", FakeStdin())
+        assert _read_stdin()  # 不抛异常即可
+
+    def test_render_error_plain_style(self, capsys):
+        from gotify_client.cli import _render_error
+
+        _render_error("plain", ValueError("boom"))
+        captured = capsys.readouterr()
+        assert "推送失败" in captured.err
+        assert "boom" in captured.err
+
+
+class TestPlainStyleRendering:
+    def test_plain_style_with_url(self, env):
+        result = runner.invoke(app, ["send", "hi", "-s", "plain", "-u", "https://example.com"])
+        assert result.exit_code == 0
+        assert "https://example.com" in result.output
+
+    def test_plain_style_failure(self, isolated_home, monkeypatch):
+        monkeypatch.setenv("GOTIFY_URL", "http://127.0.0.1:1")
+        monkeypatch.setenv("GOTIFY_TOKEN", "T")
+        result = runner.invoke(app, ["send", "hi", "-s", "plain"])
+        assert result.exit_code == 1
+        assert "推送失败" in result.output
+
+    def test_plain_style_long_message_truncated(self, env):
+        long_msg = "x" * 500
+        result = runner.invoke(app, ["send", long_msg, "-s", "plain"])
+        assert result.exit_code == 0
+        assert "..." in result.output
+
+
+class TestQuietMode:
+    def test_quiet_plain_style(self, env):
+        result = runner.invoke(app, ["send", "hi", "-q", "-s", "plain"])
+        assert result.exit_code == 0
+        assert result.output.strip() == ""
+
+    def test_quiet_still_reports_failure(self, isolated_home, monkeypatch):
+        monkeypatch.setenv("GOTIFY_URL", "http://127.0.0.1:1")
+        monkeypatch.setenv("GOTIFY_TOKEN", "T")
+        result = runner.invoke(app, ["send", "hi", "-q"])
+        assert result.exit_code == 1
+        assert "推送失败" in result.output
+
+
+class TestModuleEntryPoint:
+    def test_main_module_runs(self):
+        """python -m gotify_client 应该能跑起来。"""
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, "-m", "gotify_client", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode == 0
+        assert "gotify-client" in result.stdout
+
+
+class TestHealthUnexpectedError:
+    def test_health_unexpected_exception_is_rendered(self, isolated_home, monkeypatch):
+        """health 里出现非 typer.Exit 的异常时，应走 _render_error 并退出码 1。"""
+        from gotify_client import cli as cli_mod
+
+        monkeypatch.setattr(cli_mod, "resolve_base_url", lambda server: "http://x")
+
+        def boom(base_url, timeout=10):
+            raise RuntimeError("unexpected boom")
+
+        monkeypatch.setattr(cli_mod, "check_server_health", boom)
+        result = runner.invoke(app, ["health"])
+        assert result.exit_code == 1
+        assert "unexpected boom" in result.output

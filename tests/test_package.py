@@ -1,16 +1,43 @@
-"""__init__.py 的测试：全局快捷 API 与导出。"""
+"""__init__.py 的测试：全局快捷 API、导出与版本号一致性。"""
 
 from __future__ import annotations
+
+import re
+from pathlib import Path
 
 import pytest
 
 import gotify_client
+
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
 class TestExports:
     def test_version_is_string(self):
         assert isinstance(gotify_client.__version__, str)
         assert gotify_client.__version__
+
+    def test_version_looks_semver(self):
+        assert re.fullmatch(r"\d+\.\d+\.\d+([.-].+)?", gotify_client.__version__)
+
+    def test_version_matches_pyproject(self):
+        """版本号在 pyproject 和 __init__ 各写一份，必须保持一致，否则发布出来的包会漂移。"""
+        content = PYPROJECT.read_text(encoding="utf-8")
+        match = re.search(r'^version = "([^"]+)"', content, re.MULTILINE)
+        assert match, "pyproject.toml 里找不到 version 字段"
+        assert match.group(1) == gotify_client.__version__, (
+            f"pyproject 是 {match.group(1)}，__init__ 是 {gotify_client.__version__}"
+        )
+
+    def test_version_matches_installed_metadata(self):
+        """安装后的包元数据版本也要和 __version__ 一致。"""
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            installed = version("gotify-client")
+        except PackageNotFoundError:
+            pytest.skip("包未以可分发形式安装（例如直接跑源码）")
+        assert installed == gotify_client.__version__
 
     def test_all_names_exist(self):
         # 回归测试：__all__ 里不能出现实际不存在的名字

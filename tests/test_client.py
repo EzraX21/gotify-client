@@ -259,3 +259,64 @@ class TestCheckHealth:
     def test_notifier_check_health_delegates(self, server):
         notifier = GotifyNotifier(server_url=server.base_url, app_token="T")
         assert notifier.check_health() is True
+
+
+class TestCheckHealthEdgeCases:
+    def test_non_200_status_is_unhealthy(self, server):
+        """返回非 200（例如 503）应判为不健康。"""
+        # 让 /health 返回 503
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        from gotify_client.client import check_server_health
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def do_GET(self):  # noqa: N802
+                body = b'{"health":"red"}'
+                self.send_response(503)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            host, port = srv.server_address[:2]
+            assert check_server_health(f"http://{host}:{port}") is False
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_non_json_health_body_is_unhealthy(self, server):
+        """200 但响应体不是 JSON 应判为不健康。"""
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        from gotify_client.client import check_server_health
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def do_GET(self):  # noqa: N802
+                body = b"OK, but not JSON"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            host, port = srv.server_address[:2]
+            assert check_server_health(f"http://{host}:{port}") is False
+        finally:
+            srv.shutdown()
+            srv.server_close()

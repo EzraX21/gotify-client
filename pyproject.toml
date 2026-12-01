@@ -1,5 +1,8 @@
 [project]
 name = "gotify-client"
+# 注意：uv_build 0.13.x 不支持 dynamic = ["version"]，因此版本号在此处静态声明。
+# 它必须与 src/gotify_client/__init__.py 的 __version__ 保持一致，
+# tests/test_package.py::test_version_matches_pyproject 会断言两者相同。
 version = "0.1.0"
 description = "轻量级 Gotify 消息推送 Python 客户端与命令行工具"
 readme = "README.md"
@@ -36,6 +39,7 @@ dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
     "ruff>=0.6.0",
+    "pre-commit>=3.7.0",
 ]
 
 [project.scripts]
@@ -45,11 +49,15 @@ gotify-client = "gotify_client.cli:app"
 Homepage = "https://github.com/EzraX21/gotify-client"
 Repository = "https://github.com/EzraX21/gotify-client"
 Issues = "https://github.com/EzraX21/gotify-client/issues"
-Changelog = "https://github.com/EzraX21/gotify-client/releases"
+Changelog = "https://github.com/EzraX21/gotify-client/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "src"
+module-name = "gotify_client"
 
 [tool.ruff]
 line-length = 100

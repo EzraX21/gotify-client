@@ -1,0 +1,24 @@
+# pre-commit 钩子：在提交前跑 ruff 检查和格式化，避免把 lint 问题推上去
+# 使用方式：
+#   uv tool install pre-commit   # 或 pipx install pre-commit
+#   pre-commit install           # 装进 .git/hooks
+#   pre-commit run --all-files   # 手动跑一遍
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+        args: [--maxkb=500]
+      - id: check-merge-conflict
+      - id: debug-statements

@@ -9,7 +9,9 @@ gotify-client/
 ├── pyproject.toml           # uv 项目与构建配置
 ├── uv.lock                  # 锁定的依赖版本
 ├── README.md                # 说明文档
+├── CHANGELOG.md             # 版本变更记录
 ├── LICENSE                  # MIT
+├── .pre-commit-config.yaml  # 提交前自动 lint/格式化
 ├── .github/workflows/ci.yml # GitHub Actions：多版本测试 + ruff + 构建
 ├── tests/                   # pytest 测试（91 个用例，覆盖率 ~91%）
 └── src/
@@ -49,6 +51,9 @@ uv sync --all-extras          # 安装含 pytest / ruff 的开发依赖
 uv run pytest -q              # 跑测试
 uv run ruff check src tests   # 静态检查
 uv run ruff format src tests  # 格式化
+
+# 可选：装上 pre-commit 钩子，提交前自动检查
+uv run pre-commit install
 ```
 
 > 安装后也可以 `python -m gotify_client` 代替 `gotify-client`，适合在受限环境里调用。
@@ -192,7 +197,7 @@ notifier = GotifyNotifier(
 )
 
 if notifier.check_health():
-  notifier.send("服务连通正常，开始执行抓取任务。")
+    notifier.send("服务连通正常，开始执行抓取任务。")
 ```
 
 ---
