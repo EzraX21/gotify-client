@@ -2,6 +2,16 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.1.1] - 2026-12-01
+
+### 变更
+
+- 改用 PyPI Trusted Publishing 自动发布（`.github/workflows/publish.yml`），
+  不再需要长期 API token。推送 `v*` tag 即自动构建、校验并发布。
+- 发布前新增 tag 与版本号一致性校验、`twine check`、wheel 冒烟测试。
+- 产物附带 PEP 740 来源证明（attestations）。
+- 新增 `docs/publishing.md` 说明发版流程。
+
 ## [0.1.0] - 2026-12-01
 
 首个可用版本。原始版本（`gotify-client.rar`）存在导致包完全无法导入的问题，
@@ -56,3 +66,4 @@
   依赖用户目录的默认 ACL。
 
 [0.1.0]: https://github.com/EzraX21/gotify-client/releases/tag/v0.1.0
+[0.1.1]: https://github.com/EzraX21/gotify-client/releases/tag/v0.1.1

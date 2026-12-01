@@ -3,7 +3,7 @@ name = "gotify-client"
 # 注意：uv_build 0.13.x 不支持 dynamic = ["version"]，因此版本号在此处静态声明。
 # 它必须与 src/gotify_client/__init__.py 的 __version__ 保持一致，
 # tests/test_package.py::test_version_matches_pyproject 会断言两者相同。
-version = "0.1.0"
+version = "0.1.1"
 description = "轻量级 Gotify 消息推送 Python 客户端与命令行工具"
 readme = "README.md"
 license = { text = "MIT" }
