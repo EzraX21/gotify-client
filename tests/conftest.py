@@ -96,12 +96,12 @@ def server():
 @pytest.fixture
 def isolated_home(tmp_path, monkeypatch):
     """把 CONFIG_FILE_PATH 指到临时目录，避免读到真实用户配置。"""
-    from gotify_client import cli, client
+    from gotify_client import client
 
     config_path = tmp_path / ".gotify-client.json"
     monkeypatch.setattr(client, "CONFIG_FILE_PATH", config_path)
-    monkeypatch.setattr(cli, "CONFIG_FILE_PATH", config_path)
     monkeypatch.delenv("GOTIFY_URL", raising=False)
     monkeypatch.delenv("GOTIFY_TOKEN", raising=False)
     monkeypatch.delenv("GOTIFY_STYLE", raising=False)
+    monkeypatch.delenv("GOTIFY_PROFILE", raising=False)
     return config_path

@@ -1,10 +1,19 @@
+"""Gotify 推送核心：配置解析、payload 组装、HTTP 调用。
+
+这里只依赖标准库——库用户（后端服务、Docker 镜像）`pip install gotify-client`
+就能用，不需要 requests，也不需要终端 UI 依赖（typer/rich 只在 `[cli]` 里）。
+"""
+
+from __future__ import annotations
+
 import json
 import os
+import re
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional
-
-import requests
 
 # 本地持久化配置文件路径（默认存放在用户主目录下）
 CONFIG_FILE_PATH = Path.home() / ".gotify-client.json"
@@ -13,6 +22,14 @@ CONFIG_FILE_PATH = Path.home() / ".gotify-client.json"
 MIN_PRIORITY = 0
 MAX_PRIORITY = 10
 DEFAULT_PRIORITY = 5
+
+# 调 Gotify API 超时（秒）
+DEFAULT_TIMEOUT = 10
+
+# profile 名字会成为 JSON 的键，限制得保守一点
+PROFILE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
+
+USER_AGENT = "gotify-client"
 
 
 def _coerce_priority(value: Any, field: str = "priority") -> int:
@@ -37,12 +54,7 @@ def _coerce_priority(value: Any, field: str = "priority") -> int:
     return number
 
 
-def load_local_config() -> Dict[str, Any]:
-    """读取本地持久化配置文件。
-
-    返回值:
-        dict: 配置字典；如果文件不存在、格式解析失败或内容不是 JSON 对象，返回空字典。
-    """
+def _read_config_file() -> Dict[str, Any]:
     try:
         data = json.loads(CONFIG_FILE_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -50,8 +62,68 @@ def load_local_config() -> Dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def profile_names() -> list[str]:
+    """已配置的 profile 名（按字母序）。"""
+    profiles = _read_config_file().get("profiles")
+    if not isinstance(profiles, dict):
+        return []
+    return sorted(name for name, value in profiles.items() if isinstance(value, dict))
+
+
+def validate_profile_name(name: str) -> str:
+    """校验 profile 名：只能用字母数字和 `._-`，最长 32 个字符。"""
+    clean = (name or "").strip()
+    if not PROFILE_NAME_RE.fullmatch(clean):
+        raise ValueError(f"profile 名字只能用字母、数字和 . _ -，最长 32 个字符，收到: {name!r}")
+    return clean
+
+
+def load_local_config(profile: Optional[str] = None) -> Dict[str, Any]:
+    """读取本地持久化配置文件。
+
+    参数:
+        profile (str, optional): 选中的 profile。给了就把该 profile 的字段叠加在
+            顶层配置之上（profile 没写的字段继承顶层），从而只配 server/token 也能用。
+
+    返回值:
+        dict: 配置字典；如果文件不存在、格式解析失败或内容不是 JSON 对象，返回空字典。
+
+    异常:
+        ValueError: 指定的 profile 不存在。
+    """
+    data = _read_config_file()
+    if not profile:
+        return data
+    profiles = data.get("profiles")
+    entry = profiles.get(profile) if isinstance(profiles, dict) else None
+    if not isinstance(entry, dict):
+        known = "、".join(profile_names()) or "（无）"
+        raise ValueError(f"找不到 profile {profile!r}；已配置的有: {known}")
+    merged = {key: value for key, value in data.items() if key != "profiles"}
+    merged.update(entry)
+    return merged
+
+
+def resolve_profile(profile: Optional[str] = None) -> Optional[str]:
+    """显式传入的 profile 优先，其次环境变量 GOTIFY_PROFILE。"""
+    return (profile or os.getenv("GOTIFY_PROFILE") or "").strip() or None
+
+
 class GotifyError(RuntimeError):
     """Gotify 客户端自身抛出的可预期错误（响应格式异常、重定向等）。"""
+
+
+class GotifyConnectionError(GotifyError):
+    """连不上服务器：DNS 失败、连接被拒、超时、TLS 握手失败。"""
+
+
+class GotifyHTTPError(GotifyError):
+    """服务器返回了 4xx/5xx。`status_code` 和 `body` 保留下来方便调用方判断。"""
+
+    def __init__(self, message: str, status_code: int, body: bytes = b"") -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
 
 
 def normalize_base_url(raw_url: str) -> str:
@@ -62,13 +134,60 @@ def normalize_base_url(raw_url: str) -> str:
     return clean_url
 
 
-def resolve_base_url(server_url: Optional[str] = None) -> Optional[str]:
-    """按 显式传参 > 环境变量 > 本地配置文件 的顺序解析服务器地址。"""
-    raw_url = server_url or os.getenv("GOTIFY_URL") or load_local_config().get("server_url", "")
+def resolve_base_url(
+    server_url: Optional[str] = None, profile: Optional[str] = None
+) -> Optional[str]:
+    """按 显式传参 > 环境变量 > 本地配置文件（含所选 profile） 的顺序解析服务器地址。"""
+    config = load_local_config(resolve_profile(profile))
+    raw_url = server_url or os.getenv("GOTIFY_URL") or config.get("server_url", "")
     return normalize_base_url(raw_url) if raw_url else None
 
 
-def check_server_health(base_url: str, timeout: int = 10) -> bool:
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """禁止跟随 3xx。
+
+    urllib 默认会把请求（连同自定义请求头）转发到 Location，等于把 X-Gotify-Key
+    送给重定向目标。`redirect_request` 返回 None 会让 urllib 把 3xx 当 HTTPError
+    抛出，我们据此报错并提示用户把地址指向 Gotify 真实地址。
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+def _build_opener() -> urllib.request.OpenerDirector:
+    # build_opener 默认带 ProxyHandler，会读 HTTP(S)_PROXY 等环境变量
+    return urllib.request.build_opener(_NoRedirect)
+
+
+def _open(
+    opener: urllib.request.OpenerDirector,
+    url: str,
+    *,
+    data: Optional[bytes] = None,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> tuple[int, bytes, Any]:
+    """发一次请求，返回 (状态码, 响应体, 响应头)。4xx/5xx 和 3xx 也按返回值给出。
+
+    只有「连不上」才抛 GotifyConnectionError；HTTP 状态码交给调用方判断。
+    """
+    request = urllib.request.Request(
+        url, data=data, headers=headers or {}, method="POST" if data is not None else "GET"
+    )
+    request.add_header("User-Agent", USER_AGENT)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return response.status, response.read(), response.headers
+    except urllib.error.HTTPError as exc:  # 含 3xx：_NoRedirect 让它们走到这里
+        return exc.code, exc.read(), exc.headers
+    except urllib.error.URLError as exc:
+        raise GotifyConnectionError(f"无法连接 {url}: {exc.reason}") from exc
+    except OSError as exc:  # 例如 http.client.RemoteDisconnected
+        raise GotifyConnectionError(f"无法连接 {url}: {exc}") from exc
+
+
+def check_server_health(base_url: str, timeout: int = DEFAULT_TIMEOUT) -> bool:
     """检查 Gotify 服务器是否在线。
 
     /health 不需要鉴权，因此这里不构造带 token 的客户端。
@@ -76,16 +195,18 @@ def check_server_health(base_url: str, timeout: int = 10) -> bool:
     避免把任意一个返回 200 的 Web 服务器误判为 Gotify。
     """
     try:
-        resp = requests.get(f"{base_url.rstrip('/')}/health", timeout=timeout)
-    except requests.exceptions.RequestException:
+        status, body, _headers = _open(
+            _build_opener(), f"{base_url.rstrip('/')}/health", timeout=timeout
+        )
+    except GotifyConnectionError:
         return False
-    if resp.status_code != 200:
+    if status != 200:
         return False
     try:
-        body = resp.json()
+        payload = json.loads(body.decode("utf-8", "replace"))
     except ValueError:
         return False
-    return isinstance(body, dict) and "health" in body
+    return isinstance(payload, dict) and "health" in payload
 
 
 class GotifyNotifier:
@@ -94,7 +215,7 @@ class GotifyNotifier:
     配置加载优先级：
         1. 初始化时显式传入的参数 (server_url / app_token)
         2. 系统环境变量 (GOTIFY_URL / GOTIFY_TOKEN)
-        3. 本地配置文件 (~/.gotify-client.json)
+        3. 本地配置文件 (~/.gotify-client.json)；选了 profile 时 profile 的字段优先于顶层
     """
 
     def __init__(
@@ -103,8 +224,9 @@ class GotifyNotifier:
         app_token: Optional[str] = None,
         default_title: Optional[str] = None,
         default_priority: Optional[int] = None,
-        timeout: int = 10,
+        timeout: int = DEFAULT_TIMEOUT,
         ignore_errors: bool = False,
+        profile: Optional[str] = None,
     ) -> None:
         """初始化 Gotify 推送客户端。
 
@@ -116,11 +238,15 @@ class GotifyNotifier:
             timeout (int): HTTP 请求超时时间（秒），默认为 10 秒。
             ignore_errors (bool): 是否默认忽略推送异常，默认为 False。
                 设为 True 时，网络异常或推送失败仅打印错误提示，不会抛出异常中断主程序。
+            profile (str, optional): 使用 `~/.gotify-client.json` 里的某个 profile。
+                不传时读环境变量 GOTIFY_PROFILE。选中的 profile 优先于顶层配置，
+                但显式参数和环境变量仍然优先（见类文档）。
 
         异常说明:
             ValueError: 当服务器地址或 App Token 均未提供且环境变量与本地配置也未设置时抛出。
         """
-        local_cfg = load_local_config()
+        selected_profile = resolve_profile(profile)
+        local_cfg = load_local_config(selected_profile)
 
         raw_url = server_url or os.getenv("GOTIFY_URL") or local_cfg.get("server_url", "")
         token = app_token or os.getenv("GOTIFY_TOKEN") or local_cfg.get("app_token", "")
@@ -152,15 +278,14 @@ class GotifyNotifier:
             self.default_priority = DEFAULT_PRIORITY
         self.timeout = timeout
         self.ignore_errors = ignore_errors
+        self.profile = selected_profile
 
-        # 初始化持久化 Session，复用底层 TCP 连接并预置鉴权请求头
-        self.session = requests.Session()
-        self.session.headers.update(
-            {
-                "X-Gotify-Key": self.app_token,
-                "Content-Type": "application/json",
-            }
-        )
+        # 复用同一个 opener：不跟随重定向的策略只装一次
+        self._opener = _build_opener()
+        self._headers = {
+            "X-Gotify-Key": self.app_token,
+            "Content-Type": "application/json",
+        }
 
     def send(
         self,
@@ -213,29 +338,32 @@ class GotifyNotifier:
         if extras:
             payload["extras"] = extras
 
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
         try:
-            response = self.session.post(
-                url=self.api_url,
-                json=payload,
+            status, raw, headers = _open(
+                self._opener,
+                self.api_url,
+                data=body,
+                headers=self._headers,
                 timeout=self.timeout,
-                # 禁止跟随重定向：requests 会把 X-Gotify-Key 一并带到新的 Host
-                allow_redirects=False,
             )
-            if response.is_redirect:
+            if 300 <= status < 400:
                 raise GotifyError(
-                    f"服务器返回了重定向（HTTP {response.status_code} -> "
-                    f"{response.headers.get('Location')!r}）；请把 GOTIFY_URL 直接指向 "
-                    "Gotify 的真实地址，例如 https://gotify.example.com"
+                    f"服务器返回了重定向（HTTP {status} -> {headers.get('Location')!r}）；"
+                    "请把 GOTIFY_URL 直接指向 Gotify 的真实地址，例如 https://gotify.example.com"
                 )
-            response.raise_for_status()
+            if status >= 400:
+                preview = raw[:200].decode("utf-8", "replace")
+                raise GotifyHTTPError(f"服务器返回 HTTP {status}: {preview!r}", status, raw)
             try:
-                return response.json()
+                return json.loads(raw.decode("utf-8"))
             except ValueError:
                 raise GotifyError(
-                    f"服务器返回了非 JSON 响应（HTTP {response.status_code}）: "
-                    f"{response.text[:200]!r}；请确认 {self.base_url} 是 Gotify 服务地址"
+                    f"服务器返回了非 JSON 响应（HTTP {status}）: "
+                    f"{raw[:200]!r}；请确认 {self.base_url} 是 Gotify 服务地址"
                 ) from None
-        except (requests.exceptions.RequestException, GotifyError) as e:
+        except GotifyError as e:
             if should_ignore:
                 print(f"[Gotify 推送失败] {e}", file=sys.stderr)
                 return None
@@ -250,10 +378,9 @@ class GotifyNotifier:
         return check_server_health(self.base_url, self.timeout)
 
     def close(self) -> None:
-        """释放底层连接池。"""
-        self.session.close()
+        """保留接口：标准库的响应读完就关连接，没有连接池要释放。"""
 
-    def __enter__(self) -> "GotifyNotifier":
+    def __enter__(self) -> GotifyNotifier:
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
