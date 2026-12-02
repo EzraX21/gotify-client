@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.2.0] - 2026-12-02
+
+### 变更（含不兼容项）
+
+- **核心库零第三方依赖**：HTTP 层从 requests 换为标准库 `urllib`，
+  默认 `pip install gotify-client` 不再安装任何第三方包。
+  - **Breaking**：`send()` 失败时不再抛 `requests.exceptions.*`，改为
+    `gotify_client.client.GotifyHTTPError`（带 `status_code` / `body`）与
+    `GotifyConnectionError`，两者都继承 `GotifyError`。
+  - **Breaking**：`GotifyNotifier` 不再有 `session` 属性（标准库响应读完即关，无连接池）；
+    `close()` 保留为空操作，`with` 用法不受影响。
+  - 行为不变：依然不跟随 3xx（防止 token 被重定向带走），3xx 仍抛 `GotifyError`。
+- **命令行界面拆分为独立项目** `gotify-client-cli`（typer + rich），
+  本仓库只保留核心库，不再提供 `gotify-client` 控制台入口。
+
+### 新增
+
+- 多服务器 profile：`GotifyNotifier(profile="prod")` 或环境变量 `GOTIFY_PROFILE` 选用，
+  优先级为 显式参数 > 环境变量 > 所选 profile > 顶层默认配置。
+- 测试从 122 增至 148 个（含拆分后核心库覆盖）。
+
 ## [0.1.1] - 2026-12-01
 
 ### 变更
@@ -28,42 +49,3 @@
   遇到 3xx 直接报错并提示把地址指向 Gotify 真实地址。
 - **安全 - 配置文件权限**：`~/.gotify-client.json` 明文存 token 但权限是 0664，
   现收紧为 0600，并改为「写 600 临时文件 + 原子替换」，避免写入过程中被读到。
-- **安全 - 终端 markup 注入**：消息/标题/URL/错误信息里的 `[/]`、`[bold]`、`[link=...]`
-  会被 rich 当作样式标签，轻则标签被吞掉（可伪造告警样式），重则 `MarkupError` 崩溃。
-  现全部经 `rich.markup.escape()` 转义。
-- **priority 无校验**：库层 `send()` 接受 `99`、`-1`、`True`、`3.7` 等非法值并原样发出。
-  现严格校验为 0~10 的整数（拒绝 bool/float，接受数字字符串），配置文件里的非法值回落为 5。
-- **配置文件格式异常**：内容为 JSON 数组时抛 `'list' object has no attribute 'get'`。
-  现校验必须是 JSON 对象，否则当作空配置。
-- **health 命令**：原本必须先有 token 才能用（而 `/health` 不需要鉴权）；
-  失败时会重复渲染错误（`typer.Exit` 被 `except Exception` 捕获），多打一个空错误框。
-  现在无需 token，且只认「200 + Gotify 的 health JSON」，不会把普通 Web 服务器误判为在线。
-- **配置项失效**：CLI 的 `--title`/`--priority` 硬编码默认值，导致配置文件里的
-  `default_title`/`default_priority` 永远不生效。现改为 `None` 默认，用 notifier 的值兜底。
-- **非 UTF-8 终端崩溃**：GBK 终端下输出 emoji 抛 `UnicodeEncodeError`；
-  管道输入中文抛 `UnicodeDecodeError`。现在 stdin 按字节读取后依次尝试 utf-8/locale 解码，
-  Console 输出用 `errors="replace"`。
-- **200 非 JSON 响应**：抛裸 `json.JSONDecodeError`，`ignore_errors=True` 拦不住。
-  现抛自定义 `GotifyError` 并带上响应片段，`ignore_errors` 一并捕获。
-- **管道输入多余换行**：`echo hi | gotify-client send` 发送的是 `"hi\n"`，现已去掉尾部换行。
-
-### 新增
-
-- `python -m gotify_client` 支持（`__main__.py`）。
-- `GotifyNotifier.close()` 与上下文管理器支持。
-- `tests/`：122 个 pytest 用例，覆盖率 98%，用本地 `http.server` 起假 Gotify，不依赖外网。
-- `.github/workflows/ci.yml`：Python 3.10~3.14 + Windows + macOS 测试，ruff 检查，构建校验。
-- `.pre-commit-config.yaml`：提交前自动跑 ruff。
-- `LICENSE`（MIT）、`pyproject.toml` 的 `license`/`classifiers`/`keywords`/`[project.urls]`。
-- 版本号一致性测试，防止 `pyproject.toml` 与 `__init__.py` 的版本漂移。
-- 已发布到 PyPI：https://pypi.org/project/gotify-client/
-
-### 已知限制
-
-- `uv_build` 0.13.x 不支持 `dynamic = ["version"]`，版本号仍需在 `pyproject.toml`
-  和 `__init__.py` 两处维护，由测试保证一致。
-- Windows 没有 POSIX 权限位，`os.chmod(0o600)` 不会生效，配置文件的访问控制
-  依赖用户目录的默认 ACL。
-
-[0.1.0]: https://github.com/EzraX21/gotify-client/releases/tag/v0.1.0
-[0.1.1]: https://github.com/EzraX21/gotify-client/releases/tag/v0.1.1

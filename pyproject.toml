@@ -3,17 +3,16 @@ name = "gotify-client"
 # 注意：uv_build 0.13.x 不支持 dynamic = ["version"]，因此版本号在此处静态声明。
 # 它必须与 src/gotify_client/__init__.py 的 __version__ 保持一致，
 # tests/test_package.py::test_version_matches_pyproject 会断言两者相同。
-version = "0.1.1"
-description = "轻量级 Gotify 消息推送 Python 客户端与命令行工具"
+version = "0.2.0"
+description = "轻量级 Gotify 消息推送 Python 客户端（核心库，零第三方依赖）"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
     { name = "EzraX21", email = "xjr119911@gmail.com" }
 ]
-keywords = ["gotify", "push", "notification", "cli", "webhook"]
+keywords = ["gotify", "push", "notification", "webhook"]
 classifiers = [
     "Development Status :: 4 - Beta",
-    "Environment :: Console",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
     "License :: OSI Approved :: MIT License",
@@ -28,11 +27,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 requires-python = ">=3.10"
-dependencies = [
-    "requests>=2.25.0",
-    "rich>=13.0.0",
-    "typer>=0.12.0",
-]
+# 核心库零依赖：只用标准库 urllib，方便后端服务 / Docker 镜像里 `pip install gotify-client`。
+dependencies = []
 
 [project.optional-dependencies]
 dev = [
@@ -41,9 +37,6 @@ dev = [
     "ruff>=0.6.0",
     "pre-commit>=3.7.0",
 ]
-
-[project.scripts]
-gotify-client = "gotify_client.cli:app"
 
 [project.urls]
 Homepage = "https://github.com/EzraX21/gotify-client"

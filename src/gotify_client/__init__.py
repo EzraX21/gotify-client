@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 
 from .client import GotifyNotifier
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 __all__ = ["GotifyNotifier", "init", "send"]
 
 _default_notifier: Optional[GotifyNotifier] = None

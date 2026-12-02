@@ -20,7 +20,6 @@ jobs:
         os: [ubuntu-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         include:
-          # Windows 是主要使用场景之一（GBK 终端），单独跑一遍
           - os: windows-latest
             python: "3.12"
           - os: macos-latest
@@ -77,11 +76,16 @@ jobs:
       - name: Build sdist and wheel
         run: uv build
 
-      - name: Check the built wheel installs and runs
+      - name: Check the core wheel is importable with zero dependencies
         run: |
-          uv venv /tmp/verify
-          uv pip install --python /tmp/verify dist/*.whl
-          /tmp/verify/bin/gotify-client --version
+          # 核心库必须只靠标准库：干净环境里装 wheel 后能 import、能发消息、不该有第三方依赖
+          uv venv /tmp/core
+          uv pip install --python /tmp/core dist/*.whl
+          /tmp/core/bin/python -c "import sys, gotify_client; assert 'requests' not in sys.modules, 'core 不该加载 requests'"
+          if /tmp/core/bin/python -c "import typer" 2>/dev/null; then
+            echo "::error::核心安装里出现了 typer，可选依赖被误加回 dependencies"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

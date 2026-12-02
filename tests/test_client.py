@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import pytest
-import requests
 
 from gotify_client.client import (
     DEFAULT_PRIORITY,
+    GotifyConnectionError,
     GotifyError,
+    GotifyHTTPError,
     GotifyNotifier,
     check_server_health,
     load_local_config,
@@ -175,8 +176,10 @@ class TestSend:
         server.status = 502
         server.body = {"error": "bad gateway"}
         notifier = GotifyNotifier(server_url=server.base_url, app_token="T")
-        with pytest.raises(requests.exceptions.HTTPError):
+        with pytest.raises(GotifyHTTPError) as excinfo:
             notifier.send("hi")
+        assert excinfo.value.status_code == 502
+        assert b"bad gateway" in excinfo.value.body
 
     def test_http_error_respects_ignore_errors(self, server, capsys):
         server.status = 500
@@ -196,7 +199,7 @@ class TestSend:
 
     def test_connection_error(self, isolated_home):
         notifier = GotifyNotifier(server_url="http://127.0.0.1:1", app_token="T", timeout=1)
-        with pytest.raises(requests.exceptions.ConnectionError):
+        with pytest.raises(GotifyConnectionError):
             notifier.send("hi")
 
     def test_connection_error_respects_ignore_errors(self, isolated_home, capsys):
@@ -235,10 +238,117 @@ class TestInitConfig:
         assert notifier.default_title == "配置标题"
         assert notifier.default_priority == 3
 
-    def test_context_manager_closes_session(self, server):
+    def test_context_manager_closes_cleanly(self, server):
         with GotifyNotifier(server_url=server.base_url, app_token="T") as n:
             n.send("hi")
-        assert n.session.adapters == {} or n.session is not None
+        n.close()  # 关两次也不能炸
+
+
+class TestProfiles:
+    """多服务器 profile：顶层是默认配置，profiles 里的条目叠加在顶层之上。"""
+
+    def _write(self, isolated_home, data):
+        import json
+
+        isolated_home.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_no_profiles_file_behaves_as_before(self, isolated_home):
+        self._write(isolated_home, {"server_url": "http://x", "app_token": "T"})
+        notifier = GotifyNotifier()
+        assert notifier.base_url == "http://x"
+        assert notifier.profile is None
+
+    def test_profile_overrides_top_level(self, isolated_home):
+        self._write(
+            isolated_home,
+            {
+                "server_url": "http://default",
+                "app_token": "DEF",
+                "default_title": "默认标题",
+                "profiles": {
+                    "prod": {"server_url": "http://prod", "app_token": "P"},
+                    "home": {"server_url": "http://home/", "app_token": "H", "default_priority": 9},
+                },
+            },
+        )
+        prod = GotifyNotifier(profile="prod")
+        assert prod.base_url == "http://prod"
+        assert prod.app_token == "P"
+        assert prod.profile == "prod"
+        # 没写的字段继承顶层
+        assert prod.default_title == "默认标题"
+        home = GotifyNotifier(profile="home")
+        # profile 里的 URL 也要过 normalize_base_url（去掉末尾斜杠）
+        assert home.base_url == "http://home"
+        assert home.default_priority == 9
+
+    def test_explicit_args_and_env_beat_profile(self, isolated_home, monkeypatch):
+        self._write(
+            isolated_home,
+            {"profiles": {"prod": {"server_url": "http://prod", "app_token": "P"}}},
+        )
+        monkeypatch.setenv("GOTIFY_TOKEN", "ENV")
+        notifier = GotifyNotifier(server_url="http://arg", profile="prod")
+        assert notifier.base_url == "http://arg"
+        assert notifier.app_token == "ENV"
+
+    def test_unknown_profile_raises_with_names(self, isolated_home):
+        self._write(
+            isolated_home,
+            {
+                "server_url": "http://x",
+                "app_token": "T",
+                "profiles": {"prod": {"server_url": "http://p", "app_token": "P"}},
+            },
+        )
+        with pytest.raises(ValueError, match="prod"):
+            GotifyNotifier(profile="nope")
+
+    def test_env_var_selects_profile(self, isolated_home, monkeypatch):
+        self._write(
+            isolated_home,
+            {"profiles": {"home": {"server_url": "http://home", "app_token": "H"}}},
+        )
+        monkeypatch.setenv("GOTIFY_PROFILE", "home")
+        notifier = GotifyNotifier()
+        assert notifier.base_url == "http://home"
+
+    def test_explicit_profile_beats_env_var(self, isolated_home, monkeypatch):
+        self._write(
+            isolated_home,
+            {
+                "profiles": {
+                    "home": {"server_url": "http://home", "app_token": "H"},
+                    "prod": {"server_url": "http://prod", "app_token": "P"},
+                }
+            },
+        )
+        monkeypatch.setenv("GOTIFY_PROFILE", "home")
+        assert GotifyNotifier(profile="prod").base_url == "http://prod"
+
+    def test_profile_names_listing(self, isolated_home):
+        from gotify_client.client import profile_names
+
+        self._write(
+            isolated_home,
+            {
+                "profiles": {
+                    "prod": {"server_url": "http://p"},
+                    "home": {"x": 1},
+                    "broken": "not-a-dict",
+                }
+            },
+        )
+        assert profile_names() == ["home", "prod"]
+
+    def test_validate_profile_name(self):
+        from gotify_client.client import validate_profile_name
+
+        assert validate_profile_name(" prod ") == "prod"
+        assert validate_profile_name("home-1.0_x") == "home-1.0_x"
+        for bad in ("", "a b", "中文", "a/b", "-x", "x" * 33):
+            with pytest.raises(ValueError):
+                validate_profile_name(bad)
 
 
 class TestCheckHealth:
